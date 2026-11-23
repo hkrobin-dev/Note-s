@@ -21,7 +21,11 @@ export function Router(): ReturnType<typeof createRouter> {
     (router as any)[method] = (...args: unknown[]) =>
       register(
         ...args.map((arg) => {
-          if (typeof arg !== "function" || arg.constructor?.name !== "AsyncFunction") return arg;
+          // Do not rely on `constructor.name === "AsyncFunction"`: bundlers
+          // (Turbopack/Webpack) rewrite async handlers into plain functions.
+          // Wrap every normal middleware/handler; leave 4-arg Express error
+          // middleware untouched.
+          if (typeof arg !== "function" || arg.length === 4) return arg;
           const handler = arg as RequestHandler;
           return (req: any, res: any, next: any) => {
             try {
