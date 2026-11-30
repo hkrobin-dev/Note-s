@@ -1,27 +1,45 @@
-// The browser always calls the API same-origin at /api/* — the root vercel.json
-// routes that prefix to the backend service. Server-side code can additionally
-// use the BACKEND_URL service binding declared on the frontend service.
-// Bindings are injected at runtime in functions only, never into the browser.
-const isServer = typeof window === "undefined";
-const boundBackendUrl = isServer
-  ? (process.env.BACKEND_URL ?? "").replace(/\/+$/, "")
-  : "";
+// One Vercel project: the browser calls the API same-origin at /api/*, and the
+// Next.js Pages Router catch-all forwards those requests to the Express app.
+// Local split development can still point at a standalone backend.
 const API_URL =
-  boundBackendUrl ||
-  (process.env.NODE_ENV === "production"
+  process.env.NODE_ENV === "production"
     ? ""
-    : process.env.NEXT_PUBLIC_API_URL || "http://localhost:4100");
+    : process.env.NEXT_PUBLIC_API_URL || "http://localhost:4100";
 
 // A single stalled endpoint must never keep the whole UI in a loading state.
 // Vercel kills an invocation at 60s, so fail clearly before that.
 const REQUEST_TIMEOUT_MS = 15_000;
 
-async function request(path: string, opts: RequestInit = {}) {
+// A 401 usually just means the short-lived access token expired. Exchange the
+// httpOnly refresh cookie for a new access token, then replay the request once.
+// Concurrent failures share a single refresh call.
+let refreshPromise: Promise<boolean> | null = null;
+
+function refreshSession(): Promise<boolean> {
+  if (!refreshPromise) {
+    refreshPromise = fetch(`${API_URL}/api/auth/refresh`, {
+      method: "POST",
+      credentials: "include",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+      .then((res) => res.ok)
+      .catch(() => false)
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
+}
+
+async function request(path: string, opts: RequestInit = {}, canRetry = true) {
   const headers: Record<string, string> = { "Content-Type": "application/json", ...(opts.headers as Record<string, string>) };
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
 
   const res = await fetch(`${API_URL}${path}`, { ...opts, headers, credentials: "include", signal });
+  if (res.status === 401 && canRetry && path !== "/api/auth/refresh" && (await refreshSession())) {
+    return request(path, opts, false);
+  }
   if (res.status === 401) {
     if (typeof window !== "undefined") {
       const p = window.location.pathname;

@@ -4,7 +4,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
-import { signToken } from "../middleware/auth";
+import { getSecret, signToken } from "../middleware/auth";
 
 const router = Router();
 
@@ -18,6 +18,39 @@ const loginSchema = z.object({
   email: z.string().email(),
   password: z.string(),
 });
+
+/** Convert a JWT TTL like "15m" or "7d" into milliseconds for cookie maxAge. */
+function ttlToMs(ttl: string): number {
+  const match = /^(\d+)([smhd])$/.exec(ttl.trim());
+  if (!match) return 15 * 60_000;
+  const units: Record<string, number> = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+  return Number(match[1]) * (units[match[2]] ?? 60_000);
+}
+
+function cookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+  };
+}
+
+/**
+ * Issue a short-lived access token plus a longer-lived refresh token.
+ * The browser never sees these (httpOnly), and the client refreshes the
+ * access token automatically on a 401 so a work session never dies after
+ * JWT_ACCESS_TTL minutes.
+ */
+function setAuthCookies(res: import("express").Response, userId: string, email: string) {
+  const accessTtl = process.env.JWT_ACCESS_TTL || "15m";
+  const refreshTtl = process.env.JWT_REFRESH_TTL || "7d";
+  const token = signToken(userId, email, accessTtl);
+  const refreshToken = signToken(userId, email, refreshTtl);
+  res.cookie("token", token, { ...cookieOptions(), maxAge: ttlToMs(accessTtl) });
+  res.cookie("refreshToken", refreshToken, { ...cookieOptions(), maxAge: ttlToMs(refreshTtl) });
+  return token;
+}
 
 router.post(
   "/register",
@@ -45,15 +78,7 @@ router.post(
     // default settings
     await prisma.userSetting.create({ data: { userId: user.id } });
 
-    const token = signToken(user.id, user.email, process.env.JWT_ACCESS_TTL || "15m");
-    res.cookie("token", token, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      maxAge: 15 * 60 * 1000,
-      path: "/",
-    });
-
+    const token = setAuthCookies(res, user.id, user.email);
     res.status(201).json({ user, token });
   },
 );
@@ -68,23 +93,13 @@ router.post(
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
-    const { email, password } = parsed.data;
-
-    const user = await prisma.user.findUnique({ where: { email } });
+    const user = await prisma.user.findUnique({ where: { email: parsed.data.email } });
     if (!user) return res.status(401).json({ error: "Invalid credentials" });
 
-    const valid = await bcrypt.compare(password, user.passwordHash);
+    const valid = await bcrypt.compare(parsed.data.password, user.passwordHash);
     if (!valid) return res.status(401).json({ error: "Invalid credentials" });
 
-    const token = signToken(user.id, user.email, process.env.JWT_ACCESS_TTL || "15m");
-    res.cookie("token", token, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      maxAge: 15 * 60 * 1000,
-      path: "/",
-    });
-
+    const token = setAuthCookies(res, user.id, user.email);
     res.json({
       user: { id: user.id, email: user.email, username: user.username },
       token,
@@ -92,8 +107,28 @@ router.post(
   },
 );
 
+/**
+ * The access token expires quickly. This endpoint exchanges the long-lived
+ * refresh cookie for a new access cookie without asking the user to log in
+ * again. A 401 from here means the session is really over.
+ */
+router.post("/refresh", (req, res) => {
+  const token = req.cookies?.refreshToken || req.headers.authorization?.replace("Bearer ", "");
+  if (!token) return res.status(401).json({ error: "Not authenticated" });
+  try {
+    const payload = jwt.verify(token, getSecret()) as { userId: string; email: string };
+    const accessTtl = process.env.JWT_ACCESS_TTL || "15m";
+    const accessToken = signToken(payload.userId, payload.email, accessTtl);
+    res.cookie("token", accessToken, { ...cookieOptions(), maxAge: ttlToMs(accessTtl) });
+    res.json({ ok: true, token: accessToken });
+  } catch {
+    return res.status(401).json({ error: "Invalid or expired token" });
+  }
+});
+
 router.post("/logout", (_req, res) => {
   res.clearCookie("token", { path: "/" });
+  res.clearCookie("refreshToken", { path: "/" });
   res.json({ ok: true });
 });
 
@@ -101,7 +136,7 @@ router.get("/me", async (req, res) => {
   const token = req.cookies?.token || req.headers.authorization?.replace("Bearer ", "");
   if (!token) return res.status(401).json({ error: "Not authenticated" });
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET!) as { userId: string };
+    const payload = jwt.verify(token, getSecret()) as { userId: string };
     const user = await prisma.user.findUnique({
       where: { id: payload.userId },
       select: { id: true, email: true, username: true, theme: true, avatarUrl: true, createdAt: true },

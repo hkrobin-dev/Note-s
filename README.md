@@ -1,6 +1,6 @@
 # My Life OS
 
-A personal life-management OS — tasks, notes, calendar, expenses, projects, reminders, notifications, and a glassmorphism dashboard — split into three independently deployable units.
+A personal life-management OS for **one private user** — tasks, notes, calendar, expenses, projects, reminders, notifications, and a glassmorphism dashboard. The database, API and UI live in separate folders, but the app deploys as one Vercel project.
 
 ## Architecture
 
@@ -55,23 +55,17 @@ cp .env.example .env   # set NEXT_PUBLIC_API_URL
 npm run dev            # http://localhost:3100
 ```
 
-## Production deployment (Vercel Services + Neon)
+## Production deployment (one Vercel project + Neon)
 
-The root `vercel.json` defines two services in **one Vercel project with one
-domain**:
+One Vercel project, one deployment, one URL. `frontend/vercel.json` is the only
+Vercel config; it routes `/api/*` through the Next.js Pages Router catch-all to
+the Express app bundled from `backend/src`.
 
-| Service | Root | Public paths |
-| --- | --- | --- |
-| `frontend` | `frontend/` | `/` and all UI routes |
-| `backend` | `backend/` | `/api/*`, `/health`, `/auth/*` |
-
-1. Provision Neon PostgreSQL and set `DATABASE_URL` (shared by both services).
-2. Import the repository into Vercel with **no Root Directory override**.
-3. Set the shared environment variables listed in `docs/DEPLOYMENT.md`. Do not
-   set `NEXT_PUBLIC_API_URL` or `BACKEND_URL` in production.
-4. Deploy. The frontend service declares a binding to the backend service, so
-   server-side code receives `BACKEND_URL` at runtime; the browser uses
-   same-origin `/api/*` requests that Vercel routes to the backend service.
+1. Provision Neon PostgreSQL and set `DATABASE_URL`.
+2. Import the repository into Vercel with **Root Directory = `frontend`**.
+3. Set the environment variables listed in `docs/DEPLOYMENT.md`. Do not set
+   `NEXT_PUBLIC_API_URL` or `BACKEND_URL` in production.
+4. Deploy once. Keep `AUTH_ENFORCE=true` and use a single account.
 
 See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the full guide.
 
@@ -98,4 +92,3 @@ grouped navigation, bento grids) rather than copied from any Dribbble artwork.
 - Indigo accent (`#4f46e5`) light / soft violet (`#9b8cff`) dark
 - Semantic status colors (positive / warning / error) used only for state
 - KPI strip + 12-column bento dashboard, grouped sidebar, skeleton and empty states
-# Note-s

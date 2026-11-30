@@ -4,7 +4,7 @@ import jwt from "jsonwebtoken";
 // Read lazily: the Express app is imported by the Next.js API bridge at build
 // time, when secrets are not necessarily present. Fail at request time instead
 // of crashing the build.
-function getSecret(): string {
+export function getSecret(): string {
   const secret = process.env.JWT_SECRET;
   if (!secret) throw new Error("JWT_SECRET is not set");
   return secret;
