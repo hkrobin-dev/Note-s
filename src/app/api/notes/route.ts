@@ -1,25 +1,25 @@
-import { NextRequest } from "next/server";
-import { handleApiError } from "@/lib/api-response";
-import { createNoteSchema, noteQuerySchema } from "@/lib/validation/note";
-import { createNote, listNotes } from "@/server/notes";
+import { query } from "@/lib/db";
+import { handle, ok, readJson, str } from "@/lib/http";
 
-export async function GET(request: NextRequest) {
-  const searchParams = request.nextUrl.searchParams;
-  try {
-    const query = noteQuerySchema.parse(Object.fromEntries(searchParams));
-    const notes = await listNotes(query);
-    return Response.json({ notes });
-  } catch (error) {
-    return handleApiError(error);
-  }
-}
+import { NOTE_COLS as COLS } from "@/lib/queries";
 
-export async function POST(request: NextRequest) {
-  try {
-    const input = createNoteSchema.parse(await request.json());
-    const note = await createNote(input);
-    return Response.json({ note }, { status: 201 });
-  } catch (error) {
-    return handleApiError(error);
-  }
-}
+export const GET = handle(async (req: Request) => {
+  const q = new URL(req.url).searchParams.get("q")?.trim();
+  const rows = q
+    ? await query(
+        `SELECT ${COLS} FROM notes WHERE title ILIKE $1 OR body ILIKE $1
+         ORDER BY pinned DESC, updated_at DESC LIMIT 300`,
+        [`%${q}%`]
+      )
+    : await query(`SELECT ${COLS} FROM notes ORDER BY pinned DESC, updated_at DESC LIMIT 300`);
+  return ok(rows);
+});
+
+export const POST = handle(async (req: Request) => {
+  const b = await readJson(req);
+  const [row] = await query(
+    `INSERT INTO notes (title, body, mood, pinned) VALUES ($1, $2, $3, $4) RETURNING ${COLS}`,
+    [str(b.title, 300), str(b.body), str(b.mood, 16) || null, b.pinned === true]
+  );
+  return ok(row, 201);
+});

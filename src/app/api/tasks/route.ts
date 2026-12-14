@@ -1,25 +1,9 @@
-import { NextRequest } from "next/server";
-import { handleApiError } from "@/lib/api-response";
-import { createTaskSchema, taskQuerySchema } from "@/lib/validation/task";
-import { createTask, getTaskStats, listTasks } from "@/server/tasks";
+import { handle, ok, readJson } from "@/lib/http";
+import { createTask, listTasks } from "@/lib/tasks";
 
-export async function GET(request: NextRequest) {
-  const searchParams = request.nextUrl.searchParams;
-  try {
-    const query = taskQuerySchema.parse(Object.fromEntries(searchParams));
-    const [tasks, stats] = await Promise.all([listTasks(query), getTaskStats()]);
-    return Response.json({ tasks, stats });
-  } catch (error) {
-    return handleApiError(error);
-  }
-}
+export const GET = handle(async (req: Request) => {
+  const project = Number(new URL(req.url).searchParams.get("project"));
+  return ok(await listTasks(project > 0 ? project : undefined));
+});
 
-export async function POST(request: NextRequest) {
-  try {
-    const input = createTaskSchema.parse(await request.json());
-    const task = await createTask(input);
-    return Response.json({ task }, { status: 201 });
-  } catch (error) {
-    return handleApiError(error);
-  }
-}
+export const POST = handle(async (req: Request) => ok(await createTask(await readJson(req)), 201));

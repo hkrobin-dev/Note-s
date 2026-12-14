@@ -1,37 +1,34 @@
-import { NextRequest } from "next/server";
-import { handleApiError } from "@/lib/api-response";
-import { updateNoteSchema } from "@/lib/validation/note";
-import { deleteNote, getNote, updateNote } from "@/server/notes";
+import { query } from "@/lib/db";
+import { fail, handle, idParam, ok, readJson, str } from "@/lib/http";
 
-type RouteParams = { params: Promise<{ id: string }> };
+import { NOTE_COLS as COLS } from "@/lib/queries";
+type Ctx = { params: Promise<{ id: string }> };
 
-export async function GET(_request: NextRequest, { params }: RouteParams) {
-  try {
-    const { id } = await params;
-    const note = await getNote(id);
-    return Response.json({ note });
-  } catch (error) {
-    return handleApiError(error);
-  }
-}
+export const PATCH = handle(async (req: Request, ctx: Ctx) => {
+  const id = idParam((await ctx.params).id);
+  const b = await readJson(req);
+  const [row] = await query(
+    `UPDATE notes SET
+       title = COALESCE($2, title),
+       body = COALESCE($3, body),
+       mood = CASE WHEN $4::boolean THEN $5 ELSE mood END,
+       pinned = COALESCE($6, pinned),
+       updated_at = now()
+     WHERE id = $1 RETURNING ${COLS}`,
+    [
+      id,
+      typeof b.title === "string" ? str(b.title, 300) : null,
+      typeof b.body === "string" ? str(b.body) : null,
+      "mood" in b,
+      str(b.mood, 16) || null,
+      typeof b.pinned === "boolean" ? b.pinned : null,
+    ]
+  );
+  return row ? ok(row) : fail("Note not found", 404);
+});
 
-export async function PATCH(request: NextRequest, { params }: RouteParams) {
-  try {
-    const { id } = await params;
-    const input = updateNoteSchema.parse(await request.json());
-    const note = await updateNote(id, input);
-    return Response.json({ note });
-  } catch (error) {
-    return handleApiError(error);
-  }
-}
-
-export async function DELETE(_request: NextRequest, { params }: RouteParams) {
-  try {
-    const { id } = await params;
-    await deleteNote(id);
-    return new Response(null, { status: 204 });
-  } catch (error) {
-    return handleApiError(error);
-  }
-}
+export const DELETE = handle(async (_req: Request, ctx: Ctx) => {
+  const id = idParam((await ctx.params).id);
+  await query(`DELETE FROM notes WHERE id = $1`, [id]);
+  return ok({ ok: true });
+});

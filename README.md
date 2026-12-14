@@ -1,94 +1,78 @@
-# My Life OS
+# My Daily Notes
 
-A personal life-management OS for **one private user** — tasks, notes, calendar, expenses, projects, reminders, notifications, and a glassmorphism dashboard. The database, API and UI live in separate folders, but the app deploys as one Vercel project.
+A personal, single-user life app: **notes, money, habits, Notion-style pages, projects, tasks, an AI assistant (RAG) and phone notifications**.
+It's a single Next.js app with the UI and API together, so it deploys to Vercel as one project. It's mobile-first with a glass look and installs like an app.
 
-## Architecture
+## What's inside
 
-| Unit | Folder | Tech | Deploy target |
-|------|--------|------|---------------|
-| Database | — | PostgreSQL (Prisma) | Neon / Supabase / Railway / self-hosted |
-| Backend API | `backend/` | Express + Prisma + reminder scheduler | Railway / Render / Docker / VPS |
-| Frontend | `frontend/` | Next.js 16 + React 19 + Tailwind v4 | Vercel / Netlify / Docker |
+| Area | What it does |
+|---|---|
+| **Home** | Balance, budget, today's habits (tap to check), projects, to-dos, notes, and an "Ask AI" bar |
+| **Habits** | Build habits (daily/specific weekdays, N times a day, reminder time) and **quit** habits (days clean, slips). Streaks, best streak, 30-day rate, 12-week heatmap, archive |
+| **Money** | Expenses and income, categories, month switcher, category breakdown, monthly budget |
+| **Notes** | Quick journal notes with mood, pin and search |
+| **Pages** | Notion-style nested pages: headings, to-dos, bullets, numbers, quotes, callouts, code, dividers, `/` menu, markdown shortcuts (`#`, `-`, `[]`, `>`, `---`), a mobile block toolbar, templates (journal, project plan, meeting, reading list), autosave |
+| **Projects** | Status, start/deadline, progress ring, kanban **board** (To do / Doing / Done), **timeline**, and a linked **plan page** |
+| **Tasks** | All tasks with due dates, priority, notes and project |
+| **Ask AI** | RAG over everything you've tracked. Hybrid search (Postgres full-text plus NVIDIA embeddings, cached in the DB) and live facts (money by month, habit streaks, projects), with streamed answers that cite sources |
+| **Notifications** | Web Push to your phone: habit reminders, tasks due (morning), daily summary (evening), budget 80%/100% |
 
-## Why separate?
+## Deploy to Vercel
 
-- **DB** runs on its own managed PostgreSQL; backend connects via `DATABASE_URL`.
-- **Backend** owns Prisma, the REST API, and the reminder scheduler; deploys independently of the frontend.
-- **Frontend** is a client-side Next.js app that calls the backend API; deploys independently (static or server).
+1. Push this repo to GitHub, then in Vercel choose **Add New → Project →** import it (keep the defaults).
+2. Add **Environment Variables**:
+   - `APP_PASSWORD`: your login password
+   - `NVIDIA_API_KEY`: from https://build.nvidia.com (for Ask AI)
+3. Deploy. Then go to **Storage → Create Database → Neon** and connect it (this adds `DATABASE_URL`) → **Redeploy**.
+4. Open the site on your Android phone in Chrome → **⋮ → Install app**.
 
-## Local development
+Tables create themselves on first use; there are no migrations.
+
+### Turn on notifications (one time)
+
+1. In the app: **Space → Settings → Turn on notifications** → Allow → **Send test**.
+2. Timed reminders need a ping every 5 minutes (Vercel's free plan only runs cron once a day):
+   open **Reminder timer setup** in Settings, copy the URL, and create a free job at **cron-job.org** with that URL, every 5 minutes.
+   Keep that URL private: it contains a secret key.
+   (Optional backup: set `CRON_SECRET` in Vercel and `vercel.json` will also run it daily.)
+
+## Environment variables
+
+| Name | Required | What it is |
+|---|---|---|
+| `DATABASE_URL` | yes | Postgres (Neon). Added by Vercel Storage |
+| `APP_PASSWORD` | yes | Your login password |
+| `NVIDIA_API_KEY` | for AI | NVIDIA NIM key (server only) |
+| `NVIDIA_CHAT_MODEL` / `NVIDIA_EMBED_MODEL` | no | Model overrides (defaults: `nvidia/nemotron-3.5-bolt-e4b`, `nvidia/nemotron-3.5-embed-1b`) |
+| `AI_BASE_URL` / `AI_API_KEY` / `AI_CHAT_MODEL` / `AI_EMBED_MODEL` | no | Use any OpenAI-compatible provider instead |
+| `AI_EMBEDDINGS=off` | no | Keyword search only (no embedding calls) |
+| `AUTH_SECRET` | no | Cookie signing secret (derived from the password if empty) |
+| `CRON_SECRET` | no | Lets Vercel's daily cron call `/api/cron` |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | no | Push keys; auto-generated if not set |
+
+## Run locally
 
 ```bash
-# 1. Copy env files
-cp .env.example .env
-cp backend/.env.example backend/.env
-cp frontend/.env.example frontend/.env
-
-# 2. Edit backend/.env and frontend/.env with your values (DATABASE_URL, JWT_SECRET, FRONTEND_URL)
-
-# 3. Start everything (Postgres + Backend + Frontend)
-docker compose up --build
-
-# Services:
-# - Frontend: http://localhost:3100
-# - Backend API: http://localhost:4100
-# - Postgres: localhost:5432
-```
-
-## Backend
-
-```bash
-cd backend
 npm install
-cp .env.example .env   # set DATABASE_URL, JWT_SECRET
-npm run db:generate    # generate Prisma client
-npm run db:migrate     # run migrations
-npm run dev            # http://localhost:4100
+cp .env.example .env.local   # fill in DATABASE_URL and APP_PASSWORD (+ NVIDIA_API_KEY)
+npm run dev                  # http://localhost:3000
 ```
 
-## Frontend
+## Code map
 
-```bash
-cd frontend
-npm install
-cp .env.example .env   # set NEXT_PUBLIC_API_URL
-npm run dev            # http://localhost:3100
+```
+src/
+  app/(app)/          Home, habits, money, notes, pages/[id], projects/[id], tasks, ask, space, settings
+  app/login/          password screen
+  app/api/            REST routes (+ /api/ask streaming, /api/cron, /api/push/*)
+  components/         AppShell (nav + quick add), BlockEditor, sheets, rows
+  lib/
+    db.ts             Postgres pool + automatic table creation
+    rag.ts / ai.ts    retrieval + NVIDIA client (streaming, embeddings)
+    notify.ts / push.ts  reminder rules + Web Push
+    habit-stats.ts    streak math (shared client/server)
+  proxy.ts            login protection for every page and API (except /api/cron, key-protected)
+public/sw.js          service worker for push notifications
 ```
 
-## Production deployment (one Vercel project + Neon)
-
-One Vercel project, one deployment, one URL. `frontend/vercel.json` is the only
-Vercel config; it routes `/api/*` through the Next.js Pages Router catch-all to
-the Express app bundled from `backend/src`.
-
-1. Provision Neon PostgreSQL and set `DATABASE_URL`.
-2. Import the repository into Vercel with **Root Directory = `frontend`**.
-3. Set the environment variables listed in `docs/DEPLOYMENT.md`. Do not set
-   `NEXT_PUBLIC_API_URL` or `BACKEND_URL` in production.
-4. Deploy once. Keep `AUTH_ENFORCE=true` and use a single account.
-
-See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the full guide.
-
-## Features
-
-- Glassmorphism UI with light/dark mode (CSS custom properties, `data-theme`)
-- Dashboard with stats, today's focus, recent activity, quick links
-- Tasks, notes, calendar, expenses, projects (full CRUD)
-- Reminder system with server-side scheduler + browser notifications
-- In-app notification center (read/unread, mark all)
-- Settings (theme, notifications)
-- Auth (login/register, JWT, protected API)
-- **Ask your life** — RAG assistant over your notes, tasks, events and goals, selectable between local Ollama and hosted NVIDIA NIM/Nemotron ([setup guide](docs/AI_SETUP.md))
-
-## Design
-
-The UI uses the original **"Calm Focus"** design system — see `docs/design-system.md`.
-It was inspired by current dashboard trends (flat layered surfaces, one accent,
-grouped navigation, bento grids) rather than copied from any Dribbble artwork.
-
-- Solid, layered surfaces with hairline borders; blur reserved for overlays
-- Light theme: warm `#faf8f4` cream canvas on white surfaces
-- Dark theme: deep `#0a1220` navy canvas with elevated `#121c2e` surfaces
-- Indigo accent (`#4f46e5`) light / soft violet (`#9b8cff`) dark
-- Semantic status colors (positive / warning / error) used only for state
-- KPI strip + 12-column bento dashboard, grouped sidebar, skeleton and empty states
+Backup: **Settings → Download backup** exports everything as JSON.
